@@ -208,11 +208,11 @@
   .listen-hint{color:var(--muted);font-size:12.5px;text-align:center;padding:0 20px;}
   #mpListenOptions.listen-options-inline{
     position:absolute;inset:0;display:none;
-    flex-direction:column;justify-content:center;gap:9px;
-    padding:18px 20px;overflow-y:auto;
+    flex-direction:column;justify-content:safe center;gap:7px;
+    padding:12px 16px;overflow-y:auto;
   }
   #mpListenOptions.listen-options-inline .opt{
-    font-size:15px;padding:13px 16px;text-align:center;border-radius:9px;
+    font-size:15px;padding:5px 14px;text-align:center;border-radius:9px;flex-shrink:0;
   }
 
   .mpl-reveal{margin-top:14px;text-align:center;}
@@ -772,6 +772,7 @@
     color:#fff;background:var(--grape);border:2px solid var(--ink);
     border-radius:999px;padding:2px 8px;font-weight:700;
     transform:rotate(-4deg);display:inline-block;
+    text-shadow:none; /* sonst erbt es den gelben Schatten der Überschrift und wird unlesbar */
   }
   .sub{color:var(--muted);font-size:13px;}
   #mpMeetingNote, #mpPersistentNote{color:var(--grape);font-weight:600;}
@@ -853,11 +854,18 @@
   }
   .opt .opt-artist{display:block;color:var(--muted);font-size:.9em;font-weight:400;margin-top:1px;}
   .opt.locked{opacity:.55;}
+  .options.wait-listen .opt{opacity:.55;}
   .opt.correct{background:var(--good);border-color:var(--ink);color:#fff;opacity:1;}
   .opt.correct .opt-artist{color:rgba(255,255,255,.9);}
   .opt.wrong{background:var(--bad);border-color:var(--ink);color:#fff;opacity:1;}
   .opt.wrong .opt-artist{color:rgba(255,255,255,.9);}
   #mpListenOptions.listen-options-inline .opt{border-radius:12px;}
+  /* Wenig Höhe: Abstände enger, im Querformat zwei Spalten — sonst sind Antworten angeschnitten */
+  @media (max-height:600px){ #mpListenOptions.listen-options-inline{gap:5px;padding:8px 12px;} }
+  @media (orientation:landscape) and (max-height:500px){
+    #mpListenOptions.listen-options-inline{flex-direction:row;flex-wrap:wrap;align-content:safe center;gap:6px 8px;}
+    #mpListenOptions.listen-options-inline .opt{flex:1 1 40%;font-size:13px;padding:3px 10px;}
+  }
 
   .verdict-thumb{filter:drop-shadow(2px 2px 0 var(--ink));}
   .verdict-thumb.correct, .verdict-thumb.wrong{filter:drop-shadow(2px 2px 0 var(--ink));}
@@ -959,6 +967,8 @@
   }
   .mode-box:hover{background:#fff;border-color:var(--ink);transform:translate(-1px,-1px);box-shadow:6px 6px 0 var(--ink);}
   .mode-box-sp, .mode-box-sp:hover{border:3px solid var(--ink);}
+  #splashSoloBox, #splashMpBtn{cursor:pointer;}
+  #splashRejoinBtn{position:absolute;z-index:2;top:calc(env(safe-area-inset-top, 0px) + 10px);left:0;right:0;margin:0 auto;width:max-content;max-width:90%;padding:8px 16px;font-size:15px;}
   #splashSoloBox{background:var(--sun);}
   #splashMpBtn{background:var(--pen);color:#fff;}
   #splashTeamBtn{background:var(--grape);color:#fff;}
@@ -1035,6 +1045,7 @@
     <div class="splash-kritzel" id="splashKritzel"><span class="cursor"></span></div>
     <div class="splash-karaoke" id="splashKaraoke">Karaoke</div>
   </div>
+  <button class="mode-box" id="splashRejoinBtn" style="display:none;"></button>
   <div class="splash-modes" id="splashModes">
     <div class="mode-box mode-box-sp" id="splashSoloBox">
       <button class="sp-icon-btn" id="splashSoloDrawBtn" aria-label="Singleplayer: Zeichnen-Modus" type="button">
@@ -1991,6 +2002,10 @@ function resizeCanvas(){
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
+  // Bühne hat eine neue Größe -> Zeichnung neu einpassen (fester Seed pro Titel, gleiches Motiv)
+  if(roundMode === 'draw' && strokes.length && SONGS[order[roundIdx]]){
+    strokes = generatePath(SONGS[order[roundIdx]], stage.clientWidth, stage.clientHeight);
+  }
 }
 window.addEventListener('resize', resizeCanvas);
 
@@ -6818,6 +6833,7 @@ function ensureSpotifyController(onReady){
             // Rundenstart/Laden, damit Ladezeit nicht von der Antwortzeit abgeht.
             if(!listenRoundTimerStarted){
               listenRoundTimerStarted = true;
+              optionsEl.classList.remove('wait-listen');
               startTime = null;
               cancelAnimationFrame(rafId);
               rafId = requestAnimationFrame(loop);
@@ -7300,15 +7316,24 @@ function startRound(){
   } else {
     canvas.style.display = 'block';
     listenStageEl.style.display = 'none';
+    // Erst die Antworten, dann messen: sie verkleinern die Bühne, sonst wird
+    // die Zeichnung in Runde 1 unten abgeschnitten.
+    renderOptions(song);
     strokes = generatePath(song, stage.clientWidth, stage.clientHeight);
+    cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(loop);
   }
-  renderOptions(song);
+  if(roundMode === 'listen') renderOptions(song);
+  optionsEl.classList.toggle('wait-listen', roundMode === 'listen');
   resizeCanvas();
 }
 
 function finishRound(chosen, btnEl){
   if(locked) return;
+  if(roundMode === 'listen' && chosen && !listenRoundTimerStarted){
+    listenHintEl.textContent = listenPlayBtn.disabled ? 'Moment, der Song lädt noch…' : 'Erst anhören, dann tippen';
+    return;
+  }
   locked = true;
   cancelAnimationFrame(rafId);
   const song = SONGS[order[roundIdx]];
@@ -7354,8 +7379,10 @@ function finishRound(chosen, btnEl){
   verdictThumbTimer = setTimeout(() => verdictThumbEl.classList.remove('shown'), 1300);
 
   nextBtn.style.display = 'none';
-  setTimeout(goNext, 4000);
+  clearTimeout(goNextTimer);
+  goNextTimer = setTimeout(goNext, 4000);
 }
+let goNextTimer = null;
 
 function goNext(){
   roundIdx++;
@@ -7426,7 +7453,10 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
   }
 });
 
-document.getElementById('restartBtn').addEventListener('click', () => {
+// Alles auf Anfang für ein neues Spiel, egal ob über "Nochmal spielen" oder
+// über den Startbildschirm.
+function beginSpGame(){
+  clearTimeout(goNextTimer);
   document.querySelector('.stage').style.display = 'block';
   document.querySelector('.progress').style.display = 'block';
   optionsEl.style.display = 'grid';
@@ -7439,7 +7469,8 @@ document.getElementById('restartBtn').addEventListener('click', () => {
   scoreValEl.textContent = 0;
   order = pickRoundOrder();
   startRound();
-});
+}
+document.getElementById('restartBtn').addEventListener('click', beginSpGame);
 
 function pickRoundOrder(){
   return shuffle(SONGS.map((_,i) => i)).slice(0,5);
@@ -7461,9 +7492,7 @@ startGameBtn.addEventListener('click', () => {
     hideSpBoards();
     gameArea.style.display = 'flex';
     document.body.classList.add('in-game');
-    order = pickRoundOrder();
-    resizeCanvas();
-    startRound();
+    beginSpGame();
   }catch(err){
     const b = document.getElementById('errBanner');
     b.style.display = 'block';
@@ -7785,8 +7814,17 @@ async function mpJoinRoom(){
     const roomRef = mp.roomsCol.doc(code);
     const snap = await roomRef.get();
     if(!snap.exists){ showMpError('Raum "' + code + '" nicht gefunden.'); return; }
-    if(snap.data().status !== 'lobby'){ showMpError('Dieses Spiel läuft schon oder ist beendet.'); return; }
     const playersSnap = await roomRef.collection('players').get();
+    if(snap.data().status !== 'lobby'){
+      // Wer schon mitgespielt hat, darf ins laufende Spiel zurück — Punkte und Team bleiben.
+      const back = snap.data().status === 'playing' && playersSnap.docs.some(d => d.id === myPlayerId);
+      if(!back){ showMpError('Dieses Spiel läuft schon oder ist beendet.'); return; }
+      await roomRef.collection('players').doc(myPlayerId).update({ name: myName, left: false, lastSeen: Date.now() });
+      isHost = (snap.data().hostId === myPlayerId);
+      document.getElementById('errBanner').style.display = 'none';
+      enterRoom(code);
+      return;
+    }
     if(!playersSnap.docs.some(d => d.id === myPlayerId) && playersSnap.docs.length >= MP_MAX_PLAYERS){
       showMpError('Der Raum ist voll (max. ' + MP_MAX_PLAYERS + ' Spieler).'); return;
     }
@@ -7883,6 +7921,72 @@ document.getElementById('mpNotifyBtn').addEventListener('click', () => {
   updateMpNotifyBtnVisibility();
 });
 
+// ---- Anwesenheit: wer ist noch da? ----
+// Jedes Gerät meldet sich während des Spiels alle 15 s. Verglichen wird nur, ob
+// sich der Wert auf DIESEM Gerät geändert hat (kein Uhrenvergleich zwischen
+// Handys). Ohne Lebenszeichen wird jemand übersprungen, bis er zurück ist.
+const MP_HEARTBEAT_MS = 15000;
+const MP_STALE_MS = 50000;
+let mpHeartbeatId = null;
+let mpRememberedFor = null; // Raum, der für den Wiedereinstieg gemerkt ist
+let mpSeen = {};           // playerId -> { val, at }
+let mpLastTickAt = 0;
+let mpHydratedRound = null; // Runde, deren Striche nach einem Neuladen übernommen wurden
+function mpBeat(){
+  if(!mp || !currentRoomCode || !mpRoomData || mpRoomData.status !== 'playing') return;
+  mp.roomsCol.doc(currentRoomCode).collection('players').doc(myPlayerId).update({ lastSeen: Date.now() }).catch(() => {});
+}
+function mpNoteSeen(players){
+  const now = Date.now();
+  players.forEach(p => {
+    if(!mpSeen[p.id] || mpSeen[p.id].val !== p.lastSeen) mpSeen[p.id] = { val: p.lastSeen, at: now };
+  });
+}
+function mpIsActive(p){
+  if(!p || p.left) return false;
+  if(p.id === myPlayerId || !p.lastSeen) return true;
+  const seen = mpSeen[p.id];
+  return !seen || Date.now() - seen.at < MP_STALE_MS;
+}
+function mpActivePlayers(){ return mpPlayers.filter(mpIsActive); }
+function mpIdActive(id){ return mpIsActive(mpPlayers.find(p => p.id === id)); }
+
+// Laufenden Raum merken, damit man nach einem Neuladen zurückfindet. Es wird
+// NICHT automatisch hineingesprungen, nur ein Knopf auf dem Startbildschirm gezeigt.
+const MP_REJOIN_MAX_MS = 2 * 60 * 60 * 1000;
+function mpRememberRoom(code){
+  try{ localStorage.setItem('kritzel_room', JSON.stringify({ code, name: myName, ts: Date.now() })); }catch(e){}
+}
+function mpForgetRoom(){
+  try{ localStorage.removeItem('kritzel_room'); }catch(e){}
+  document.getElementById('splashRejoinBtn').style.display = 'none';
+}
+async function mpOfferRejoin(){
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem('kritzel_room') || 'null'); }catch(e){}
+  if(!saved || !saved.code) return;
+  if(Date.now() - saved.ts > MP_REJOIN_MAX_MS){ mpForgetRoom(); return; }
+  try{
+    const api = await withTimeout(window.mpReady, 6000);
+    const snap = await api.roomsCol.doc(saved.code).get();
+    if(!snap.exists || snap.data().status !== 'playing'){ mpForgetRoom(); return; }
+    if(currentRoomCode) return;
+    const btn = document.getElementById('splashRejoinBtn');
+    btn.textContent = '↩ Zurück ins Spiel ' + saved.code;
+    btn.style.display = 'block';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      myName = saved.name || 'Spieler';
+      document.getElementById('mpCodeInput').value = saved.code;
+      await mpJoinRoom();
+      btn.disabled = false;
+      btn.style.display = 'none';
+      if(currentRoomCode) hideSplash();
+      else mpForgetRoom();
+    };
+  }catch(e){ /* offline — dann eben kein Angebot */ }
+}
+
 function enterRoom(code){
   currentRoomCode = code;
   mpLastPlayerCount = null;
@@ -7897,6 +8001,7 @@ function enterRoom(code){
     onRoomUpdate();
   }, err => showMpError('Verbindung verloren: ' + err.message));
   if(!mpRefereeIntervalId) mpRefereeIntervalId = setInterval(mpRefereeTick, 300);
+  if(!mpHeartbeatId) mpHeartbeatId = setInterval(mpBeat, MP_HEARTBEAT_MS);
   playersUnsub = roomRef.collection('players').orderBy('joinedAt', 'asc').onSnapshot(qs => {
     const newPlayers = qs.docs.map(d => ({ id: d.id, ...d.data() }));
     // Neuer Spieler seit dem letzten Snapshot? (Host + Benachrichtigung an + noch in der
@@ -7908,6 +8013,7 @@ function enterRoom(code){
     }
     mpLastPlayerCount = newPlayers.length;
     mpPlayers = newPlayers;
+    mpNoteSeen(newPlayers);
     renderMpPlayerList();
     if(mpRoomData){
       if(mpRoomData.status === 'lobby') onRoomUpdate();
@@ -7965,6 +8071,7 @@ function onRoomUpdate(){
   setModeBadge(mpRoomData.gameMode === 'chain' ? 'chain' : (mpRoomData.gameMode === 'listen' ? 'mpl' : (mpRoomData.teamMode ? 'tp' : 'mp')));
   if(mpRoomData.status === 'lobby'){
     showMpScreen('lobby');
+    mpRememberedFor = null;
     mpAutoSaveDone = false; // a fresh game (initial or via "Neue Runde") always
                              // passes through 'lobby' first, so this is the
                              // right place to arm the next final-screen save
@@ -8004,6 +8111,7 @@ function onRoomUpdate(){
     return;
   }
   if(mpRoomData.status === 'finished'){
+    mpForgetRoom();
     if(mpRoomData.gameMode === 'chain'){
       showMpScreen('chainreveal');
       renderMpChainReveal();
@@ -8014,6 +8122,7 @@ function onRoomUpdate(){
     return;
   }
   showMpScreen('game');
+  if(mpRememberedFor !== currentRoomCode){ mpRememberedFor = currentRoomCode; mpRememberRoom(currentRoomCode); mpBeat(); }
   if(mpRoomData.gameMode === 'chain'){
     renderMpChainRound();
   } else if(mpRoomData.gameMode === 'listen'){
@@ -8262,6 +8371,13 @@ function renderMpRound(){
     if(iAmDrawer){
       const song = r.candidates.find(c => c.title === r.chosenTitle) || {};
       mpDrawingSongNote.style.display = 'block';
+      if(mpHydratedRound !== mpRoomData.currentRoundIdx){
+        mpHydratedRound = mpRoomData.currentRoundIdx;
+        if(!mpLocalStrokes.length && (r.strokes || []).length){
+          const box = mpStage.getBoundingClientRect();
+          mpLocalStrokes = r.strokes.map(st => ({ points: st.points.map(q => ({ x: q.x * box.width, y: q.y * box.height })) }));
+        }
+      }
       mpDrawingSongNote.innerHTML = `<b>${esc(song.title)}</b> - ${esc(song.artist)}`;
       drawLocalCanvas();
     } else {
@@ -8457,8 +8573,8 @@ function mpListenSyncStageVisibility(){
     [...mpListenOptionsEl.children].forEach(b => b.classList.add('locked'));
   }
   mpListenWaitNote.textContent = mpListenAnswered
-    ? `Warte auf die anderen… (${answeredCount}/${mpPlayers.length})`
-    : (showOptions ? `${answeredCount}/${mpPlayers.length} haben schon getippt` : '');
+    ? `Warte auf die anderen… (${answeredCount}/${mpActivePlayers().length})`
+    : (showOptions ? `${answeredCount}/${mpActivePlayers().length} haben schon getippt` : '');
 }
 
 function renderMpListenRound(){
@@ -8574,7 +8690,13 @@ function mpRefereeTick(){
   const grace = isHost ? 0 : MP_REFEREE_GRACE_MS;
   const r = mpRoomData.round;
   const now = Date.now();
+  // Eigenes Gerät war im Hintergrund: die anderen gelten erst mal als anwesend.
+  if(mpLastTickAt && now - mpLastTickAt > 5000) Object.values(mpSeen).forEach(v => { v.at = now; });
+  mpLastTickAt = now;
   let step = null;
+  if(mpPlayers.length > 1 && mpPlayers.filter(p => !p.left).length < 2){
+    step = mpEndGameAlone;
+  } else
   if(r && r.phase === 'pending' && r.pendingSinceTs && (now - r.pendingSinceTs) >= 3000 + grace){
     const idx = mpRoomData.currentRoundIdx;
     step = mpRoomData.gameMode === 'listen' ? () => mpStartListenRound(idx) : () => mpStartRoundForDrawer(idx, mpRoomData.turnOrder || []);
@@ -8583,7 +8705,8 @@ function mpRefereeTick(){
   } else if(r){
     if(r.phase === 'thinking' && r.thinkStartTs && (now - r.thinkStartTs) >= THINK_MS + grace){
       step = mpBeginDrawingPhase;
-    } else if(r.phase === 'drawing' && r.drawStartTs && (now - r.drawStartTs) >= MP_GUESS_MS + grace){
+    } else if(r.phase === 'drawing' && r.drawStartTs && ((now - r.drawStartTs) >= MP_GUESS_MS + grace || !mpIdActive(r.drawerId))){
+      // Zeit um, oder wer zeichnet, ist nicht mehr da
       step = () => mpAttemptReveal({}, true);
     } else if(r.phase === 'reveal' && r.revealStartTs && (now - r.revealStartTs) >= MP_REVEAL_MS + grace){
       step = mpAdvanceRound;
@@ -8592,6 +8715,17 @@ function mpRefereeTick(){
   if(!step) return;
   mpRefereeBusy = true;
   Promise.resolve().then(step).catch(() => {}).then(() => { mpRefereeBusy = false; });
+}
+
+// Alle anderen haben das Spiel verlassen -> Ergebnis zeigen statt allein weiterzuspielen.
+async function mpEndGameAlone(){
+  const roomRef = mp.roomsCol.doc(currentRoomCode);
+  await mp.db.runTransaction(async (tx) => {
+    const snap = await tx.get(roomRef);
+    const room = snap.data();
+    if(!room || room.status !== 'playing') return;
+    tx.update(roomRef, { status: 'finished', round: null });
+  });
 }
 
 // Host-only: advances a Hörmodus round once every player has answered, or
@@ -8605,7 +8739,8 @@ function mpListenRefereeStep(grace){
   const now = Date.now();
   if(r.phase === 'answering'){
     const answers = Object.values(r.answers || {});
-    const allAnswered = mpPlayers.length > 0 && answers.length >= mpPlayers.length;
+    const active = mpActivePlayers();
+    const allAnswered = active.length > 0 && active.every(p => (r.answers || {})[p.id]);
     const lastAnswerTs = answers.reduce((m, a) => Math.max(m, a.ts || 0), 0);
     const allAnsweredDue = allAnswered && (now - lastAnswerTs) >= grace;
     const timedOut = r.roundStartTs && (now - r.roundStartTs) >= MP_LISTEN_ANSWER_TIMEOUT_MS + grace;
@@ -8751,7 +8886,9 @@ async function mpAdvanceRound(){
       const usedSongIdx = [...(room.usedSongIdx || [])];
       const drawn = room.round.candidates.find(c => c.title === room.round.chosenTitle);
       if(drawn) usedSongIdx.push(drawn.idx);
-      const nextIdx = room.currentRoundIdx + 1;
+      let nextIdx = room.currentRoundIdx + 1;
+      // Wer nicht mehr da ist, wird beim Zeichnen übersprungen
+      while(nextIdx < room.turnOrder.length && !mpIdActive(room.turnOrder[nextIdx])) nextIdx++;
       if(nextIdx >= room.turnOrder.length){
         tx.update(roomRef, { status: 'finished', usedSongIdx, round: null });
       } else {
@@ -9190,7 +9327,8 @@ document.getElementById('mpNewRoundBtn').addEventListener('click', async () => {
       status: 'lobby', turnOrder: [], currentRoundIdx: -1, usedSongIdx: [], round: null
     });
     await Promise.all(mpPlayers.map(p =>
-      roomRef.collection('players').doc(p.id).update({ score: 0, team: null })
+      p.left ? roomRef.collection('players').doc(p.id).delete()
+             : roomRef.collection('players').doc(p.id).update({ score: 0, team: null })
     ));
   }catch(e){
     showMpError('Neue Runde konnte nicht gestartet werden: ' + e.message);
@@ -9291,11 +9429,20 @@ loadMplBoard();
 // Zeichner:in drankommt bzw. auf dessen Antwort alle warten. Verlässt der Host
 // die Lobby, übernimmt der/die nächste Spieler:in.
 function mpLeaveRoomQuietly(){
+  mpForgetRoom();
   try{
     if(!mp || !currentRoomCode || !mpRoomData) return;
     const status = mpRoomData.status;
-    if(!(status === 'lobby' || (status === 'finished' && mpRoomData.persistent))) return;
     const roomRef = mp.roomsCol.doc(currentRoomCode);
+    if(status === 'playing'){
+      // Mitten im Spiel: als "weg" markieren statt löschen — Punkte bleiben
+      // stehen, und ein Wiedereinstieg über denselben Raum ist möglich.
+      const next = mpActivePlayers().find(p => p.id !== myPlayerId);
+      if(mpRoomData.hostId === myPlayerId && next) roomRef.update({ hostId: next.id }).catch(() => {});
+      roomRef.collection('players').doc(myPlayerId).update({ left: true }).catch(() => {});
+      return;
+    }
+    if(!(status === 'lobby' || (status === 'finished' && mpRoomData.persistent))) return;
     const others = mpPlayers.filter(p => p.id !== myPlayerId);
     if(mpRoomData.hostId === myPlayerId && others.length){
       roomRef.update({ hostId: others[0].id }).catch(() => {});
@@ -9305,6 +9452,7 @@ function mpLeaveRoomQuietly(){
 }
 
 function mpTeardown(){
+  clearInterval(mpHeartbeatId); mpHeartbeatId = null; mpSeen = {}; mpHydratedRound = null; mpRememberedFor = null;
   if(roomUnsub) roomUnsub();
   if(playersUnsub) playersUnsub();
   if(booksUnsub) booksUnsub();
@@ -9426,6 +9574,8 @@ function runSplash(){
 runSplash();
 
 
+mpOfferRejoin();
+
 // Spielansicht erkennen -> body.in-game (siehe CSS "Spiel-Layout"), Bühne neu messen
 (function(){
   const sync = () => {
@@ -9501,12 +9651,20 @@ document.getElementById('splashSoloListenBtn').addEventListener('click', () => {
 });
 document.getElementById('splashMpDrawBtn').addEventListener('click', () => goToMultiplayerEntry());
 document.getElementById('splashMpListenBtn').addEventListener('click', () => goToMultiplayerEntry(null, false, false, true));
+// Auch Schriftzug/Fläche der beiden geteilten Buttons reagieren (= Zeichnen),
+// nicht nur die Icons. Der Lautsprecher bleibt der Weg in den Hörmodus.
+[['splashSoloBox', 'splashSoloDrawBtn'], ['splashMpBtn', 'splashMpDrawBtn']].forEach(([box, btn]) => {
+  document.getElementById(box).addEventListener('click', (e) => {
+    if(!e.target.closest('.sp-icon-btn')) document.getElementById(btn).click();
+  });
+});
 document.getElementById('splashTeamBtn').addEventListener('click', () => goToMultiplayerEntry(null, true));
 document.getElementById('splashChainBtn').addEventListener('click', () => goToMultiplayerEntry(null, false, true));
 
 // ---- Clicking the heading resets everything and goes back to the splash screen ----
 function goToSplash(){
   cancelAnimationFrame(rafId);
+  clearTimeout(goNextTimer);
   stopListenSnippet();
   stopMpListenSnippet();
   listenPlaybackContext = null;
